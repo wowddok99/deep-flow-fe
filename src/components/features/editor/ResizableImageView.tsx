@@ -4,8 +4,9 @@ import { NodeViewWrapper, type NodeViewProps } from '@tiptap/react'
 import { useCallback, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 
-export function ResizableImageView({ node, updateAttributes, selected, deleteNode }: NodeViewProps) {
+export function ResizableImageView({ node, updateAttributes, selected, deleteNode, editor }: NodeViewProps) {
   const { src, alt, width } = node.attrs
+  const isEditable = editor.isEditable
   const containerRef = useRef<HTMLDivElement>(null)
   const [isResizing, setIsResizing] = useState(false)
   const [isHovered, setIsHovered] = useState(false)
@@ -50,7 +51,7 @@ export function ResizableImageView({ node, updateAttributes, selected, deleteNod
           draggable={false}
         />
 
-        {isHovered && (
+        {isEditable && isHovered && (
           <button
             type="button"
             className="image-delete-button"
@@ -64,36 +65,40 @@ export function ResizableImageView({ node, updateAttributes, selected, deleteNod
           </button>
         )}
 
-        <div
-          className="resize-handle resize-handle-right"
-          onMouseDown={handleMouseDown}
-        />
-        <div
-          className="resize-handle resize-handle-left"
-          onMouseDown={(e) => {
-            e.preventDefault()
-            e.stopPropagation()
-            setIsResizing(true)
+        {isEditable && (
+          <>
+            <div
+              className="resize-handle resize-handle-right"
+              onMouseDown={handleMouseDown}
+            />
+            <div
+              className="resize-handle resize-handle-left"
+              onMouseDown={(e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                setIsResizing(true)
 
-            const startX = e.clientX
-            const startWidth = containerRef.current?.offsetWidth || width || 300
+                const startX = e.clientX
+                const startWidth = containerRef.current?.offsetWidth || width || 300
 
-            const handleMouseMove = (moveEvent: MouseEvent) => {
-              const diff = startX - moveEvent.clientX
-              const newWidth = Math.max(100, startWidth + diff)
-              updateAttributes({ width: newWidth })
-            }
+                const handleMouseMove = (moveEvent: MouseEvent) => {
+                  const diff = startX - moveEvent.clientX
+                  const newWidth = Math.max(100, startWidth + diff)
+                  updateAttributes({ width: newWidth })
+                }
 
-            const handleMouseUp = () => {
-              setIsResizing(false)
-              document.removeEventListener('mousemove', handleMouseMove)
-              document.removeEventListener('mouseup', handleMouseUp)
-            }
+                const handleMouseUp = () => {
+                  setIsResizing(false)
+                  document.removeEventListener('mousemove', handleMouseMove)
+                  document.removeEventListener('mouseup', handleMouseUp)
+                }
 
-            document.addEventListener('mousemove', handleMouseMove)
-            document.addEventListener('mouseup', handleMouseUp)
-          }}
-        />
+                document.addEventListener('mousemove', handleMouseMove)
+                document.addEventListener('mouseup', handleMouseUp)
+              }}
+            />
+          </>
+        )}
       </div>
     </NodeViewWrapper>
   )

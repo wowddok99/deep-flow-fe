@@ -1,15 +1,13 @@
 "use client"
 
 import { useEditor, EditorContent } from '@tiptap/react'
-import StarterKit from '@tiptap/starter-kit'
-import Placeholder from '@tiptap/extension-placeholder'
-import TaskList from '@tiptap/extension-task-list'
-import TaskItem from '@tiptap/extension-task-item'
-import { ResizableImage } from './ResizableImage'
-import { useEffect, useMemo, useCallback } from 'react'
+import type { Editor as TiptapEditor } from '@tiptap/core'
+import { useEffect, useMemo, useCallback, useRef, useState } from 'react'
 import { imagesApi } from '@/lib/api'
 import { useAuthStore } from '@/store/useAuthStore'
-import { useState } from 'react'
+import { createEditorExtensions } from './extensions/createEditorExtensions'
+import { tryPasteMarkdown } from './extensions/markdownPaste'
+import { EditorBubbleMenu } from './EditorBubbleMenu'
 
 interface EditorProps {
   initialContent?: any
@@ -20,47 +18,24 @@ interface EditorProps {
 
 export function Editor({ initialContent, title, onChangeTitle, onSave }: EditorProps) {
   const [isUploading, setIsUploading] = useState(false)
+  const editorRef = useRef<TiptapEditor | null>(null)
 
-  const extensions = useMemo(() => [
-    StarterKit.configure({
-      bulletList: {
-        keepMarks: true,
-        keepAttributes: false,
-      },
-      orderedList: {
-        keepMarks: true,
-        keepAttributes: false,
-      },
-    }),
-    Placeholder.configure({
-      placeholder: '내용을 입력하세요',
-    }),
-    TaskList,
-    TaskItem.configure({
-      nested: true,
-    }),
-    ResizableImage.configure({
-      allowBase64: false,
-      HTMLAttributes: {
-        class: 'editor-image',
-      },
-    }),
-  ], [])
+  const extensions = useMemo(() => createEditorExtensions({ editable: true }), [])
 
-  const uploadAndInsertImages = useCallback(async (files: File[], editorInstance: any) => {
+  const uploadAndInsertImages = useCallback(async (files: File[], editorInstance: TiptapEditor | null) => {
     if (!editorInstance || files.length === 0) return
 
-    const imageFiles = files.filter(f => f.type.startsWith('image/'))
+    const imageFiles = files.filter((f) => f.type.startsWith('image/'))
     if (imageFiles.length === 0) return
 
     setIsUploading(true)
     try {
       const urls = await imagesApi.upload(imageFiles, () => useAuthStore.getState().accessToken)
-      urls.forEach(url => {
+      urls.forEach((url) => {
         editorInstance.chain().focus().setImage({ src: url }).run()
       })
     } catch (e) {
-      console.error("이미지 업로드 실패", e)
+      console.error('이미지 업로드 실패', e)
     } finally {
       setIsUploading(false)
     }
@@ -71,59 +46,57 @@ export function Editor({ initialContent, title, onChangeTitle, onSave }: EditorP
     content: initialContent || '',
     editorProps: {
       attributes: {
-        class: 'tiptap prose prose-zinc dark:prose-invert focus:outline-none max-w-none min-h-[50vh] px-4 py-2 [&>*:first-child]:mt-0',
+        class:
+          'tiptap focus:outline-none max-w-none min-h-[50vh] px-4 py-2 [&>*:first-child]:mt-0',
       },
-      handleDrop: (view, event, _slice, moved) => {
+      handleDrop: (_view, event, _slice, moved) => {
         if (moved || !event.dataTransfer?.files?.length) return false
         const files = Array.from(event.dataTransfer.files)
-        const imageFiles = files.filter(f => f.type.startsWith('image/'))
+        const imageFiles = files.filter((f) => f.type.startsWith('image/'))
         if (imageFiles.length === 0) return false
 
         event.preventDefault()
-        // Use setTimeout to access editor after it's set
-        setTimeout(() => {
-          const editorInstance = (view as any).dom?.closest('.tiptap')?.editor || editor
-          uploadAndInsertImages(imageFiles, editor)
-        }, 0)
+        uploadAndInsertImages(imageFiles, editorRef.current)
         return true
       },
       handlePaste: (_view, event) => {
         const items = event.clipboardData?.items
-        if (!items) return false
+        if (items) {
+          const imageFiles: File[] = []
+          for (let i = 0; i < items.length; i++) {
+            if (items[i].type.startsWith('image/')) {
+              const file = items[i].getAsFile()
+              if (file) imageFiles.push(file)
+            }
+          }
 
-        const imageFiles: File[] = []
-        for (let i = 0; i < items.length; i++) {
-          if (items[i].type.startsWith('image/')) {
-            const file = items[i].getAsFile()
-            if (file) imageFiles.push(file)
+          if (imageFiles.length > 0) {
+            event.preventDefault()
+            uploadAndInsertImages(imageFiles, editorRef.current)
+            return true
           }
         }
 
-        if (imageFiles.length === 0) return false
-
-        event.preventDefault()
-        setTimeout(() => {
-          uploadAndInsertImages(imageFiles, editor)
-        }, 0)
-        return true
+        return tryPasteMarkdown(editorRef.current, event)
       },
     },
-    onUpdate: ({ editor }) => {
-      onSave(editor.getJSON())
+    onUpdate: ({ editor: ed }) => {
+      onSave(ed.getJSON())
     },
-    immediatelyRender: false
+    immediatelyRender: false,
   })
+
+  useEffect(() => {
+    editorRef.current = editor
+  }, [editor])
 
   // Update content if initialContent changes from outside (e.g. switching sessions)
   useEffect(() => {
     if (editor && initialContent) {
-      // Check if content is actually different
       const currentContent = editor.getJSON()
       const isSame = JSON.stringify(currentContent) === JSON.stringify(initialContent)
 
       if (!isSame) {
-        // If content is different, we update it.
-        // This resets cursor, but it's necessary if the document actually changed.
         editor.commands.setContent(initialContent)
       }
     }
@@ -133,42 +106,46 @@ export function Editor({ initialContent, title, onChangeTitle, onSave }: EditorP
   // Using Capture phase to ensure we intercept before Radix UI Focus Trap
   const handleKeyDownCapture = (e: React.KeyboardEvent) => {
     if (e.key === 'Tab') {
-      e.preventDefault();
-      e.stopPropagation(); // Stop bubbling immediately
+      e.preventDefault()
+      e.stopPropagation()
 
-      if (!editor) return;
+      if (!editor) return
+
+      if (editor.isActive('table')) {
+        if (e.shiftKey) {
+          editor.commands.goToPreviousCell()
+        } else {
+          editor.commands.goToNextCell()
+        }
+        return
+      }
 
       if (e.shiftKey) {
-        // Shift+Tab: Outdent / Lift
         if (editor.can().liftListItem('listItem')) {
           editor.commands.liftListItem('listItem')
-          return;
+          return
         }
         if (editor.can().liftListItem('taskItem')) {
           editor.commands.liftListItem('taskItem')
-          return;
+          return
         }
-        return;
+        return
       }
 
-      // Tab: Indent / Sink
       if (editor.can().sinkListItem('listItem')) {
         editor.commands.sinkListItem('listItem')
-        return;
+        return
       }
       if (editor.can().sinkListItem('taskItem')) {
         editor.commands.sinkListItem('taskItem')
-        return;
+        return
       }
 
-      // 2. Insert spaces only if selection is empty (cursor)
-      // This prevents overwriting selected text with spaces
       if (editor.state.selection.empty) {
         editor.commands.insertContent('    ')
       }
     }
   }
-
 
   return (
     <div className="flex flex-col flex-1 w-full max-w-none">
@@ -185,8 +162,14 @@ export function Editor({ initialContent, title, onChangeTitle, onSave }: EditorP
         placeholder="제목"
         className="text-4xl font-bold bg-transparent border-none outline-none px-4 pt-2 pb-2 w-full placeholder:text-muted-foreground/50"
       />
+
+      {isUploading && (
+        <div className="mx-4 mb-1 text-xs text-muted-foreground">이미지 업로드 중...</div>
+      )}
+
       {/* Use onKeyDownCapture to handle event in capture phase */}
       <div onKeyDownCapture={handleKeyDownCapture} className="flex-1 w-full">
+        {editor && <EditorBubbleMenu editor={editor} />}
         <EditorContent editor={editor} className="h-full" />
       </div>
     </div>
