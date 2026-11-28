@@ -14,6 +14,8 @@ export function extractTextFromContent(content: any, maxLength: number = 200): s
         
         if (node.type === 'text' && node.text) {
              text += node.text + " ";
+        } else if ((node.type === 'inlineMath' || node.type === 'blockMath') && node.attrs?.latex) {
+             text += node.attrs.latex + " ";
         }
 
         if (node.content && Array.isArray(node.content)) {
